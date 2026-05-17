@@ -1,7 +1,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile, status
 from pydantic import BaseModel
 
 from app.config import settings
@@ -46,3 +46,18 @@ def save_upload_file(upload_file: UploadFile) -> SavedFile:
         size_bytes=size_bytes,
         storage_path=str(storage_path),
     )
+
+
+def delete_physical_file(storage_path: str) -> None:
+    Path(storage_path).unlink(missing_ok=True)
+
+
+def ensure_physical_file_exists(storage_path: str) -> Path:
+    path = Path(storage_path)
+    if not path.exists() or not path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Stored file is missing from disk",
+        )
+
+    return path

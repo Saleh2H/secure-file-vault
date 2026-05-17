@@ -1,24 +1,37 @@
 # Secure File Vault
 
-Secure File Vault is a backend-focused Python project for secure file storage and sharing. The finished app will allow users to register, log in, upload files, manage their own files, download them securely, and create temporary public share links.
+Secure File Vault is a backend-focused FastAPI project for private file storage and temporary public file sharing. Users can register, log in, upload files, manage only their own files, and create expiring share links for selected downloads.
 
-This repository is being built step by step. Phase 3 adds authenticated file uploads with metadata stored in SQLite and actual files stored on disk.
+## Why This Project Exists
 
-## Current Features
+This project demonstrates backend engineering skills beyond basic CRUD. It combines authentication, user-owned resources, file upload/download handling, database-backed metadata, disk-based file storage, permission checks, expiring public links, and automated tests in a clean Python API.
 
-- FastAPI application setup
-- `GET /health` health check endpoint
-- SQLModel database setup
-- SQLite configuration
-- Prepared folders for future models, routers, and services
-- Prepared `uploads/` directory for future file storage
-- User registration with hashed passwords
-- JSON login endpoint that returns a JWT access token
-- Protected `GET /auth/me` endpoint
-- Authenticated `POST /files/upload` endpoint
-- Uploaded files saved on disk in `uploads/`
-- Uploaded file metadata saved in SQLite
-- Basic Pytest coverage for health and authentication
+## Features
+
+- User registration and login with JWT authentication
+- Password hashing with bcrypt through Passlib
+- Private file upload for authenticated users
+- File metadata stored in SQLite with SQLModel
+- Actual uploaded files stored on disk in `uploads/`
+- Owner-only file listing, metadata access, download, and delete
+- Temporary public share links generated with secure random tokens
+- Public download through valid share links
+- Expired and inactive share links rejected
+- Pytest coverage for authentication, permissions, upload/download flows, deletion, and share-link behavior
+
+Files are private by default. Authenticated users can only access files they own. Share links are temporary public access tokens, and expired links stop working.
+
+## Tech Stack
+
+- Python
+- FastAPI
+- SQLModel
+- SQLite
+- Uvicorn
+- JWT with `python-jose`
+- Passlib with bcrypt
+- Pytest
+- python-multipart
 
 ## Project Structure
 
@@ -31,23 +44,27 @@ app/
   models/
     user.py
     stored_file.py
+    share_link.py
   routers/
     auth.py
     files.py
+    public_share.py
+    share_links.py
   schemas/
     auth.py
     files.py
+    share_links.py
   services/
     security.py
     file_storage.py
-uploads/
 tests/
+uploads/
 README.md
 requirements.txt
 .gitignore
 ```
 
-## Setup
+## How To Run Locally
 
 Create and activate a virtual environment:
 
@@ -67,151 +84,103 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
-## Run the App
+Run the API:
 
 ```bash
 uvicorn app.main:app --reload
 ```
 
-The API will be available at:
+Open the interactive API docs:
 
 ```text
-http://127.0.0.1:8000
+http://127.0.0.1:8000/docs
 ```
 
-## Health Check
+## Environment Variables
 
-Open this URL in a browser:
+The app works locally with defaults, but these values can be configured:
 
 ```text
-http://127.0.0.1:8000/health
+SECRET_KEY=change-this-secret-key-in-production
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+SHARE_LINK_EXPIRE_HOURS=24
 ```
 
-Expected response:
+For real deployments, use a strong `SECRET_KEY` from environment configuration.
 
-```json
-{
-  "status": "ok",
-  "project": "Secure File Vault"
-}
-```
+## API Overview
 
-## Authentication Endpoints
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/health` | Health check |
+| `POST` | `/auth/register` | Register a user |
+| `POST` | `/auth/login` | Log in and receive a JWT |
+| `GET` | `/auth/me` | Get the current authenticated user |
+| `POST` | `/files/upload` | Upload a private file |
+| `GET` | `/files` | List the current user's files |
+| `GET` | `/files/{file_id}` | Get metadata for an owned file |
+| `GET` | `/files/{file_id}/download` | Download an owned file |
+| `DELETE` | `/files/{file_id}` | Delete an owned file |
+| `POST` | `/files/{file_id}/share-links` | Create a temporary share link |
+| `GET` | `/share/{token}` | Public download through a valid share token |
 
-Register a new user:
+## Example Workflow
 
-```http
-POST /auth/register
-```
+1. Register a user with `POST /auth/register`.
+2. Log in with `POST /auth/login`.
+3. Copy the returned `access_token`.
+4. In Swagger UI, click `Authorize` and paste the token value.
+5. Upload a file with `POST /files/upload`.
+6. List your files with `GET /files`.
+7. Download privately with `GET /files/{file_id}/download`.
+8. Create a temporary public link with `POST /files/{file_id}/share-links`.
+9. Download publicly with `GET /share/{token}` until the link expires.
 
-Request body:
+## Testing
 
-```json
-{
-  "email": "user@example.com",
-  "password": "strongpassword"
-}
-```
-
-Log in:
-
-```http
-POST /auth/login
-```
-
-Request body:
-
-```json
-{
-  "email": "user@example.com",
-  "password": "strongpassword"
-}
-```
-
-Response:
-
-```json
-{
-  "access_token": "jwt-token-value",
-  "token_type": "bearer"
-}
-```
-
-Get the current authenticated user:
-
-```http
-GET /auth/me
-Authorization: Bearer jwt-token-value
-```
-
-## Manual Auth Test
-
-Start the app:
-
-```bash
-uvicorn app.main:app --reload
-```
-
-Register:
-
-```bash
-curl -X POST http://127.0.0.1:8000/auth/register \
-  -H "Content-Type: application/json" \
-  -d "{\"email\":\"user@example.com\",\"password\":\"strongpassword\"}"
-```
-
-Log in:
-
-```bash
-curl -X POST http://127.0.0.1:8000/auth/login \
-  -H "Content-Type: application/json" \
-  -d "{\"email\":\"user@example.com\",\"password\":\"strongpassword\"}"
-```
-
-Use the returned token:
-
-```bash
-curl http://127.0.0.1:8000/auth/me \
-  -H "Authorization: Bearer jwt-token-value"
-```
-
-## File Upload
-
-Upload a file as an authenticated user:
-
-```http
-POST /files/upload
-Authorization: Bearer jwt-token-value
-Content-Type: multipart/form-data
-```
-
-The request must include one form field named `file`.
-
-The API stores:
-
-- The actual uploaded file on disk in `uploads/`
-- Metadata in SQLite, including owner, original filename, UUID-based stored filename, content type, size, storage path, and creation time
-
-The app does not trust the original filename for disk storage. For example, `resume.pdf` is stored using a UUID-based filename while `resume.pdf` is kept only as metadata.
-
-Manual upload example:
-
-```bash
-curl -X POST http://127.0.0.1:8000/files/upload \
-  -H "Authorization: Bearer jwt-token-value" \
-  -F "file=@resume.pdf"
-```
-
-## Run Tests
+Run the full test suite:
 
 ```bash
 pytest
 ```
 
-## Planned Phase 4
+Tests use an isolated in-memory SQLite database and temporary upload directories, so they do not pollute the development database or `uploads/` folder.
 
-Phase 4 should add file management endpoints:
+Current coverage includes:
 
-- List files for the current user only
-- Download files owned by the current user
-- Delete files owned by the current user
+- Health check
+- Registration, login, duplicate-email rejection, and current-user lookup
+- Authenticated file upload and upload rejection without login
+- Owner-only file listing, metadata, download, and delete
+- Cross-user file access rejection
+- Share-link creation and cross-user share-link rejection
+- Public share download with valid, invalid, expired, inactive, and missing-file cases
+
+## Security Notes
+
+- Passwords are hashed; plaintext passwords are never stored.
+- JWTs protect private API routes.
+- File ownership is checked before returning metadata, downloading, or deleting private files.
+- Users receive `404 Not Found` for files they do not own, reducing information leakage.
+- Original filenames are stored as metadata only; disk filenames are UUID-based.
+- Share tokens are generated with Python's `secrets` module.
+- Share links expire using UTC datetime comparison.
+
+## Future Improvements
+
+- React frontend
+- Folders
+- File rename
+- Storage usage limits
+- Disable or delete share links
+- Download count
+- PostgreSQL
+- Docker
+- Deployment
+- Cloud object storage such as S3
+
+## Resume Bullets
+
+- Built a secure FastAPI file vault with JWT authentication, user-owned file storage, and temporary public share links.
+- Implemented file upload and download workflows with database-backed metadata, disk storage, ownership checks, and expiration-based access control.
+- Wrote Pytest coverage for authentication, file permissions, upload/download flows, deletion, and expired share-link behavior.

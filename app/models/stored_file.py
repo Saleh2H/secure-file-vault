@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from sqlmodel import Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
+    from app.models.share_link import ShareLink
     from app.models.user import User
 
 
@@ -18,3 +19,4 @@ class StoredFile(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     owner: "User" = Relationship(back_populates="files")
+    share_links: list["ShareLink"] = Relationship(back_populates="file")

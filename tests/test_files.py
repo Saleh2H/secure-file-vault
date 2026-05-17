@@ -1,51 +1,10 @@
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session
 
-from app.config import settings
-from app.database import get_session
-from app.main import app
 from app.models.stored_file import StoredFile
-
-
-@pytest.fixture(name="session")
-def session_fixture() -> Session:
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    SQLModel.metadata.create_all(engine)
-
-    with Session(engine) as session:
-        yield session
-
-
-@pytest.fixture(name="client")
-def client_fixture(session: Session, tmp_path: Path) -> TestClient:
-    original_upload_dir = settings.upload_dir
-    settings.upload_dir = tmp_path
-
-    def get_test_session():
-        yield session
-
-    app.dependency_overrides[get_session] = get_test_session
-
-    with TestClient(app) as client:
-        yield client
-
-    app.dependency_overrides.clear()
-    settings.upload_dir = original_upload_dir
-
-
-def register_and_login(client: TestClient) -> str:
-    credentials = {"email": "user@example.com", "password": "strongpassword"}
-    client.post("/auth/register", json=credentials)
-    response = client.post("/auth/login", json=credentials)
-    return response.json()["access_token"]
+from tests.helpers import auth_header, register_and_login, upload_test_file
 
 
 def test_authenticated_user_can_upload_file(client: TestClient) -> None:
@@ -53,7 +12,7 @@ def test_authenticated_user_can_upload_file(client: TestClient) -> None:
 
     response = client.post(
         "/files/upload",
-        headers={"Authorization": f"Bearer {token}"},
+        headers=auth_header(token),
         files={"file": ("resume.pdf", b"fake pdf content", "application/pdf")},
     )
 
@@ -82,7 +41,7 @@ def test_uploaded_file_metadata_is_saved(
 
     response = client.post(
         "/files/upload",
-        headers={"Authorization": f"Bearer {token}"},
+        headers=auth_header(token),
         files={"file": ("notes.txt", b"hello vault", "text/plain")},
     )
 
@@ -99,7 +58,7 @@ def test_actual_file_exists_on_disk_after_upload(client: TestClient) -> None:
 
     response = client.post(
         "/files/upload",
-        headers={"Authorization": f"Bearer {token}"},
+        headers=auth_header(token),
         files={"file": ("notes.txt", b"hello vault", "text/plain")},
     )
 
@@ -107,3 +66,114 @@ def test_actual_file_exists_on_disk_after_upload(client: TestClient) -> None:
 
     assert storage_path.exists()
     assert storage_path.read_bytes() == b"hello vault"
+
+
+def test_user_can_list_their_own_files(client: TestClient) -> None:
+    token = register_and_login(client)
+    uploaded_file = upload_test_file(client, token)
+
+    response = client.get("/files", headers=auth_header(token))
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["id"] == uploaded_file["id"]
+
+
+def test_user_cannot_see_another_users_files(client: TestClient) -> None:
+    first_token = register_and_login(client, "first@example.com")
+    second_token = register_and_login(client, "second@example.com")
+    first_file = upload_test_file(client, first_token)
+
+    list_response = client.get(
+        "/files",
+        headers=auth_header(second_token),
+    )
+    metadata_response = client.get(
+        f"/files/{first_file['id']}",
+        headers=auth_header(second_token),
+    )
+
+    assert list_response.status_code == 200
+    assert list_response.json() == []
+    assert metadata_response.status_code == 404
+
+
+def test_user_can_get_their_own_file_metadata(client: TestClient) -> None:
+    token = register_and_login(client)
+    uploaded_file = upload_test_file(client, token)
+
+    response = client.get(
+        f"/files/{uploaded_file['id']}",
+        headers=auth_header(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == uploaded_file["id"]
+    assert response.json()["original_filename"] == uploaded_file["original_filename"]
+
+
+def test_user_can_download_their_own_file(client: TestClient) -> None:
+    token = register_and_login(client)
+    uploaded_file = upload_test_file(
+        client,
+        token,
+        filename="download.txt",
+        content=b"download me",
+    )
+
+    response = client.get(
+        f"/files/{uploaded_file['id']}/download",
+        headers=auth_header(token),
+    )
+
+    assert response.status_code == 200
+    assert response.content == b"download me"
+    assert "download.txt" in response.headers["content-disposition"]
+
+
+def test_user_cannot_download_another_users_file(client: TestClient) -> None:
+    first_token = register_and_login(client, "first@example.com")
+    second_token = register_and_login(client, "second@example.com")
+    first_file = upload_test_file(client, first_token)
+
+    response = client.get(
+        f"/files/{first_file['id']}/download",
+        headers=auth_header(second_token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_user_can_delete_their_own_file(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_login(client)
+    uploaded_file = upload_test_file(client, token)
+    storage_path = Path(uploaded_file["storage_path"])
+
+    response = client.delete(
+        f"/files/{uploaded_file['id']}",
+        headers=auth_header(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"message": "File deleted successfully"}
+    assert session.get(StoredFile, uploaded_file["id"]) is None
+    assert not storage_path.exists()
+
+
+def test_user_cannot_delete_another_users_file(client: TestClient) -> None:
+    first_token = register_and_login(client, "first@example.com")
+    second_token = register_and_login(client, "second@example.com")
+    first_file = upload_test_file(client, first_token)
+    storage_path = Path(first_file["storage_path"])
+
+    response = client.delete(
+        f"/files/{first_file['id']}",
+        headers=auth_header(second_token),
+    )
+
+    assert response.status_code == 404
+    assert storage_path.exists()
